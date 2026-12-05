@@ -49,3 +49,4 @@ jobs:
             -Dsonar.tests=tests
             -Dsonar.exclusions=.github/**,tests/**,Proyecto_test/**
             -Dsonar.python.coverage.reportPaths=coverage.xml
+            -Dsonar.coverage.exclusions=frontend/**
