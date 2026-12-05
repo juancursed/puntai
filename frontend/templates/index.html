@@ -17,10 +17,13 @@
 </script>
 <!-- Microsoft Clarity -->
 <script type="text/javascript">
-    (function(c,l,a,r,i,t,y){
-        c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
-        t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
-        y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
+    (function (win, doc, name, tagName, projectId) {
+        win[name] = win[name] || function () { (win[name].q = win[name].q || []).push(arguments); };
+        const script = doc.createElement(tagName);
+        script.async = true;
+        script.src = "https://www.clarity.ms/tag/" + projectId;
+        const firstScript = doc.getElementsByTagName(tagName)[0];
+        firstScript.parentNode.insertBefore(script, firstScript);
     })(window, document, "clarity", "script", "zhumr6wxvl");
 </script>
 <link rel="stylesheet" href="/static/css/styles.css?v=__ASSET_VERSION__">
@@ -55,7 +58,8 @@
 <div class="workspace">
 
   <!-- SIDEBAR -->
-  <div class="sidebar-backdrop" id="sidebar-backdrop" onclick="closeSidebar()"></div>
+  <!-- Fondo del menú en celular. Con teclado, el menú se cierra con Escape (app.js). -->
+  <button type="button" class="sidebar-backdrop" id="sidebar-backdrop" aria-label="Cerrar menú" tabindex="-1" onclick="closeSidebar()"></button>
   <div class="sidebar" id="sidebar">
     <div class="project-card" id="project-card">
       <div class="project-tag">Proyecto activo</div>
