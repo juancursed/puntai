@@ -72,7 +72,7 @@
       <select id="model-select" onchange="saveConfig()">
         <option value="claude">Claude Sonnet 4</option>
         <option value="openai">GPT-4o (OpenAI)</option>
-        <option value="laguna">Laguna S 2.1 (Poolside)</option>
+        <option value="laguna">Laguna XS 2.1 (NVIDIA)</option>
       </select>
     </div>
 
@@ -131,6 +131,16 @@
         <div class="stat-card"><div class="stat-lbl">Aprobadas</div><div class="stat-val green" id="stat-passed">—</div><div class="stat-sub" id="stat-passed-pct">—</div></div>
         <div class="stat-card"><div class="stat-lbl">Fallidas</div><div class="stat-val red" id="stat-failed">—</div><div class="stat-sub">incluye errores</div></div>
         <div class="stat-card"><div class="stat-lbl">Analizadas por IA</div><div class="stat-val amber" id="stat-analyzed">0</div><div class="stat-sub">de <span id="stat-analyzed-total">0</span></div></div>
+        <div class="stat-card"><div class="stat-lbl">Cobertura de líneas</div><div class="stat-val" id="stat-cov-lines">—</div><div class="stat-sub" id="stat-cov-lines-sub">ejecuta las pruebas</div></div>
+        <div class="stat-card"><div class="stat-lbl">Cobertura de ramas</div><div class="stat-val" id="stat-cov-branches">—</div><div class="stat-sub" id="stat-cov-branches-sub">ejecuta las pruebas</div></div>
+      </div>
+
+      <div class="card" id="coverage-card" hidden>
+        <div class="card-head">
+          Cobertura por archivo
+          <small>de menor a mayor cobertura de líneas</small>
+        </div>
+        <div class="test-list" id="coverage-list"></div>
       </div>
 
       <div class="card" id="summary-list-card">

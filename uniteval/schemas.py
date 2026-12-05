@@ -27,6 +27,7 @@ class ReportPayload(BaseModel):
     summary: dict = {}
     scanned_tests: list = []
     run_results: list = []
+    coverage: dict | None = None  # Líneas y ramas; None si no se midió
     analyses: dict = {}
 
 

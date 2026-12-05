@@ -58,7 +58,7 @@ python -m pytest
 
 ```
 1. Escanear proyecto  →  Detecta archivos test_*.py con AST
-2. Ejecutar pruebas   →  Corre pytest y captura resultados
+2. Ejecutar pruebas   →  Corre pytest, captura resultados y mide la cobertura (líneas y ramas)
 3. Evaluar con IA     →  Envía cada prueba a Claude/GPT-4o
 4. Ver análisis       →  Calidad, sugerencias, casos no cubiertos
 ```
@@ -104,6 +104,7 @@ tg/
 │   ├── core/
 │   │   ├── scanner.py         # Detecta pruebas con AST (sin ejecutar código)
 │   │   ├── runner.py          # Ejecuta pytest y parsea resultados
+│   │   ├── coverage_report.py # Cobertura de líneas y ramas (pytest-cov)
 │   │   └── source_resolver.py # Localiza el código que ejercita cada prueba
 │   └── ai/
 │       ├── client.py          # analyze_test: elige el proveedor
@@ -147,6 +148,5 @@ tg/
 
 - [ ] Exportar reporte PDF
 - [ ] Historial de análisis por sesión
-- [ ] Análisis de cobertura con `coverage.py`
 - [ ] Sugerencias automáticas de pruebas faltantes
 - [ ] Soporte para clases de prueba (`TestCase`)

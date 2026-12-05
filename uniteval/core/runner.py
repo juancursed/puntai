@@ -1,8 +1,9 @@
 """
 runner.py — Ejecuta pytest en el proyecto y parsea los resultados.
 
-Usa pytest con salida JSON para obtener resultados estructurados.
-Requiere: pip install pytest pytest-json-report
+Usa pytest con salida JSON para obtener resultados estructurados y pytest-cov,
+si está instalado, para medir la cobertura de líneas y ramas.
+Requiere: pip install pytest pytest-json-report pytest-cov
 """
 
 import json
@@ -11,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from uniteval.core import coverage_report
 
 PYTEST_TIMEOUT_SECONDS = 120
 
@@ -22,6 +25,9 @@ def run_tests(project_path: str) -> dict:
     Primero lo intenta en un subproceso (aísla las pruebas del servidor). Si el
     subproceso no puede ejecutar pytest —por ejemplo en Vercel, donde las
     dependencias no están en el Python del sistema— lo ejecuta en este proceso.
+
+    "coverage" trae la cobertura de líneas y ramas, o None si no se pudo medir
+    (falta pytest-cov, o las pruebas solo corrieron en modo de respaldo).
     """
     root = Path(project_path).expanduser().resolve()
 
@@ -30,16 +36,21 @@ def run_tests(project_path: str) -> dict:
 
     results = []   # Salidas de los subprocesos, para explicar un fallo
     reports = []   # Reportes JSON obtenidos sin pruebas
-    for explicit_plugin in (False, True):
+    # Medir la cobertura nunca debe impedir ejecutar las pruebas: si con ella no
+    # hay resultados, se repite sin ella.
+    attempts = [(False, False), (True, False)]
+    if coverage_report.is_available():
+        attempts = [(False, True), (True, True), *attempts]
+    for explicit_plugin, with_coverage in attempts:
         try:
-            result, report = _subprocess_attempt(root, explicit_plugin)
+            result, report, coverage = _subprocess_attempt(root, explicit_plugin, with_coverage)
         except subprocess.TimeoutExpired:
             return {"error": f"pytest tardó más de {PYTEST_TIMEOUT_SECONDS} segundos. Verifica que las pruebas no cuelguen."}
         except OSError:  # No se pudo lanzar el intérprete
             break
         if _has_tests(report):
             mode = "subproceso (plugin explícito)" if explicit_plugin else "subproceso"
-            return {**_parse_json_report(report), "runner": mode}
+            return {**_parse_json_report(report), "coverage": coverage, "runner": mode}
         results.append(result)
         if report is not None:
             reports.append(report)
@@ -48,29 +59,25 @@ def run_tests(project_path: str) -> dict:
         # pytest corrió pero sin reporte JSON: se intenta leer su salida de texto.
         parsed = _parse_text_output(result.stdout or "")
         if parsed["tests"]:
-            return {**parsed, "runner": "salida de texto"}
+            return {**parsed, "coverage": None, "runner": "salida de texto"}
 
     # El entorno del subproceso puede ser el problema, así que se reintenta aquí.
     in_process = _run_in_process(root)
     if _has_tests(in_process):
-        return {**_parse_json_report(in_process), "runner": "en proceso"}
+        return {**_parse_json_report(in_process), "coverage": None, "runner": "en proceso"}
 
     report = in_process or (reports[-1] if reports else None)
     return {"error": _failure_message(root, report, results)}
 
 
-def _subprocess_attempt(root: Path, explicit_plugin: bool) -> tuple:
-    """Ejecuta pytest en un subproceso y devuelve (salida, reporte JSON o None)."""
-    with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
-        report_path = tmp.name
-    try:
-        result = _run_subprocess(root, report_path, explicit_plugin)
-        return result, _read_report(report_path)
-    finally:
-        try:
-            os.unlink(report_path)
-        except OSError:
-            pass
+def _subprocess_attempt(root: Path, explicit_plugin: bool, with_coverage: bool = False) -> tuple:
+    """Ejecuta pytest en un subproceso y devuelve (salida, reporte JSON o None, cobertura o None)."""
+    with tempfile.TemporaryDirectory(prefix="uniteval-", ignore_cleanup_errors=True) as tmp:
+        work_dir = Path(tmp)
+        report_path = str(work_dir / "report.json")
+        result = _run_subprocess(root, report_path, explicit_plugin, work_dir if with_coverage else None)
+        coverage = coverage_report.read(work_dir) if with_coverage else None
+        return result, _read_report(report_path), coverage
 
 
 def _has_tests(report: dict | None) -> bool:
@@ -94,7 +101,8 @@ def _failure_message(root: Path, report: dict | None, results: list) -> str:
                 lines.append(_tail(collector.get("longrepr", ""), 8))
     for result in results:
         lines.append(_tail(result.stderr or result.stdout, 8))
-    return "\n".join(line for line in lines if line)
+    # Varios intentos suelen fallar por lo mismo: cada mensaje se muestra una vez.
+    return "\n".join(line for line in dict.fromkeys(lines) if line)
 
 
 def _pytest_args(root: Path, report_file: str) -> list[str]:
@@ -117,8 +125,14 @@ def _project_import_paths(root: Path) -> list[str]:
     return [str(path) for path in paths if path.is_dir()]
 
 
-def _run_subprocess(root: Path, report_path: str, explicit_plugin: bool = False) -> subprocess.CompletedProcess:
+def _run_subprocess(
+    root: Path,
+    report_path: str,
+    explicit_plugin: bool = False,
+    coverage_dir: Path | None = None,
+) -> subprocess.CompletedProcess:
     plugin_args = []
+    coverage_args = []
     env = {
         **os.environ,
         "PYTHONDONTWRITEBYTECODE": "1",
@@ -132,8 +146,19 @@ def _run_subprocess(root: Path, report_path: str, explicit_plugin: bool = False)
         # registraría dos veces, por eso se desactiva solo en este intento.
         env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
         plugin_args = ["-p", "pytest_jsonreport.plugin"]
+    if coverage_dir is not None:
+        env = coverage_report.clean_env(env, coverage_dir)
+        coverage_args = coverage_report.prepare(root, coverage_dir)
+        if explicit_plugin:
+            plugin_args += ["-p", "pytest_cov.plugin"]
     return subprocess.run(
-        [sys.executable, "-m", "pytest", *plugin_args, "--json-report", *_pytest_args(root, report_path)],
+        [
+            sys.executable, "-m", "pytest", *plugin_args, "--json-report",
+            *_pytest_args(root, report_path)[:-1],
+            # Antes de la ruta: --cov admite un valor opcional y la tomaría como suyo.
+            *coverage_args,
+            str(root),
+        ],
         capture_output=True,
         text=True,
         cwd=str(root),
@@ -281,7 +306,7 @@ def environment_report(project_dir: Path) -> dict:
     ) if project_dir.is_dir() else []
 
     versions = {}
-    for module in ("pytest", "pytest_jsonreport"):
+    for module in ("pytest", "pytest_jsonreport", "pytest_cov"):
         try:
             versions[module] = getattr(__import__(module), "__version__", "instalado")
         except ImportError as e:
@@ -317,7 +342,7 @@ def debug_run(root: Path) -> dict:
     for explicit_plugin in (False, True):
         entry = {"modo": "subproceso (plugin explícito)" if explicit_plugin else "subproceso"}
         try:
-            result, report = _subprocess_attempt(root, explicit_plugin)
+            result, report, _ = _subprocess_attempt(root, explicit_plugin)
             entry.update({
                 "returncode": result.returncode,
                 "reporte_json": report is not None,

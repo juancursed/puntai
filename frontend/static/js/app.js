@@ -13,6 +13,7 @@ const state = {
   readOnly: false,    // Demo en línea (Vercel): la configuración no se puede guardar
   scannedTests: [],   // [{file, abs_path, tests:[{name,lineno,code,docstring}]}]
   runResults: [],     // [{name,file,function,outcome,duration,message}]
+  coverage: null,     // {lines,branches,files:[...]} o null si no se midió
   analyses: {},       // {testName: {quality,score,...}}
   selectedTest: null,
   reportId: null,     // Evaluación guardada en curso o abierta
@@ -139,7 +140,7 @@ function applyProjectPath() {
   if (!path) return toast('Ingresa una ruta válida');
   state.projectPath = path;
   updateProjectDisplay();
-  saveConfig();
+  void saveConfig(); // saveConfig maneja sus propios errores
   toast('Proyecto actualizado');
 }
 
@@ -158,7 +159,7 @@ function applyProjectModal() {
   state.projectPath = path;
   document.getElementById('cfg-project-path').value = path;
   updateProjectDisplay();
-  saveConfig();
+  void saveConfig(); // saveConfig maneja sus propios errores
   closeProjectModal();
 }
 
@@ -180,6 +181,7 @@ async function runScan() {
     const result = await api('/api/scan', 'POST', { path: state.projectPath });
     state.scannedTests = result.test_files || [];
     state.runResults = [];
+    state.coverage = null;
     state.analyses = {};
     state.selectedTest = null;
     state.reportId = null;
@@ -199,6 +201,7 @@ async function runTests() {
   try {
     const result = await api('/api/run', 'POST', { path: state.projectPath });
     state.runResults = result.tests || [];
+    state.coverage = result.coverage || null;
     refreshViews();
     const sum = result.summary || {};
     const firstProblem = state.runResults.find(t => t.outcome === 'error' && t.message);
@@ -373,6 +376,7 @@ async function saveReport() {
       summary: computeSummary(),
       scanned_tests: state.scannedTests,
       run_results: state.runResults,
+      coverage: state.coverage,
       analyses: state.analyses,
     });
     state.reportId = saved.id;
@@ -433,6 +437,7 @@ async function openReport(reportId) {
     state.projectPath = report.project_path || '';
     state.scannedTests = report.scanned_tests || [];
     state.runResults = report.run_results || [];
+    state.coverage = report.coverage || null;
     state.analyses = report.analyses || {};
     updateProjectDisplay();
     enableActions();
@@ -450,6 +455,7 @@ async function leaveReport() {
   state.projectPath = document.getElementById('cfg-project-path').value;
   state.scannedTests = [];
   state.runResults = [];
+  state.coverage = null;
   state.analyses = {};
   state.selectedTest = null;
   state.reportId = null;
@@ -662,12 +668,13 @@ function renderInlineMarkdown(text) {
   const codeSpans = [];
   const withoutCode = String(text || '').replace(/`([^`]+)`/g, (_, code) => {
     codeSpans.push(code);
-    return `\u0000${codeSpans.length - 1}\u0000`;
+    // Marcador de uso privado de Unicode (no es un carácter de control).
+    return `${codeSpans.length - 1}`;
   });
   return escHtml(withoutCode)
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[\s(])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>')
-    .replace(/\u0000(\d+)\u0000/g, (_, index) => `<code>${escHtml(codeSpans[index])}</code>`);
+    .replace(/(\d+)/g, (_, index) => `<code>${escHtml(codeSpans[index])}</code>`);
 }
 
 function renderMarkdown(text) {
@@ -760,6 +767,52 @@ function updateStats() {
   document.getElementById('stat-analyzed-total').textContent = summary.total;
   document.getElementById('stat-passed-pct').textContent =
     executed && summary.total ? Math.round((summary.passed / summary.total) * 100) + '%' : '—';
+  renderCoverage(executed);
+}
+
+// ── Cobertura ──────────────────────────────────────────────────
+function percentText(metric) {
+  return metric && metric.percent !== null && metric.percent !== undefined
+    ? metric.percent.toLocaleString('es', {maximumFractionDigits: 1}) + '%'
+    : '—';
+}
+
+function renderCoverage(executed) {
+  const coverage = state.coverage;
+  const unavailable = executed ? 'no se pudo medir' : 'ejecuta las pruebas';
+  const show = (id, metric, unit, none) => {
+    document.getElementById(id).textContent = percentText(metric);
+    document.getElementById(id + '-sub').textContent = !coverage
+      ? unavailable
+      : (metric.total ? `${metric.covered} de ${metric.total} ${unit}` : none);
+  };
+  show('stat-cov-lines', coverage?.lines, 'líneas', 'sin líneas medibles');
+  show('stat-cov-branches', coverage?.branches, 'ramas', 'el código no tiene ramas');
+
+  document.getElementById('coverage-card').hidden = !coverage;
+  document.getElementById('coverage-list').innerHTML = (coverage?.files || []).map(file => `
+    <div class="test-row cov-row">
+      <span class="test-main">
+        <span class="test-fn">${escHtml(file.file)}</span>
+        <span class="test-note">${escHtml(file.missing_lines.length
+          ? 'Líneas sin ejecutar: ' + lineRanges(file.missing_lines)
+          : 'Todas las líneas ejecutadas')}</span>
+      </span>
+      <span class="score-tag">Líneas ${percentText(file.lines)}</span>
+      <span class="score-tag">Ramas ${percentText(file.branches)}</span>
+    </div>
+  `).join('');
+}
+
+// [3,4,5,9] → "3-5, 9"
+function lineRanges(lines) {
+  const ranges = [];
+  lines.forEach(line => {
+    const last = ranges[ranges.length - 1];
+    if (last && line === last[1] + 1) last[1] = line;
+    else ranges.push([line, line]);
+  });
+  return ranges.map(([from, to]) => from === to ? `${from}` : `${from}-${to}`).join(', ');
 }
 
 // ── Helpers ────────────────────────────────────────────────────
@@ -826,7 +879,8 @@ async function api(path, method='GET', body=null) {
 document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('server-status').textContent = 'Servidor activo · ' + location.host;
   document.getElementById('server-footer').textContent = 'FastAPI · ' + location.host;
-  loadConfig();
-  loadReports();
+  // Ambas funciones capturan sus errores; no hace falta esperar su resultado.
+  void loadConfig();
+  void loadReports();
   renderAnalysisOverview();
 });
